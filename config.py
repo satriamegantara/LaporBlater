@@ -10,11 +10,16 @@ class Config:
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "jwt-super-secret-blater-sig-2026")
     JWT_EXPIRATION_HOURS = int(os.getenv("JWT_EXPIRATION_HOURS", "24"))
     
-    # Database URL
-    DATABASE_URL = os.getenv(
+    # Database URL (normalize postgres:// or postgresql:// for SQLAlchemy + psycopg2)
+    _raw_db_url = os.getenv(
         "DATABASE_URL", 
         "postgresql+psycopg2://postgres:password@localhost:5432/laporblater"
     )
+    if _raw_db_url.startswith("postgres://"):
+        _raw_db_url = _raw_db_url.replace("postgres://", "postgresql+psycopg2://", 1)
+    elif _raw_db_url.startswith("postgresql://"):
+        _raw_db_url = _raw_db_url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    DATABASE_URL = _raw_db_url
     
     # File Uploads
     MAX_CONTENT_LENGTH = int(os.getenv("MAX_UPLOAD_SIZE_MB", "5")) * 1024 * 1024  # 5 MB

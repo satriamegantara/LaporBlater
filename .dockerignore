@@ -1,0 +1,12 @@
+venv/
+.git/
+.gitignore
+.env
+__pycache__/
+*/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+*.db
+uploads/photos/original/orig_*
+uploads/photos/public/pub_*
