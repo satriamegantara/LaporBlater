@@ -114,82 +114,76 @@ def _detect_faces_yunet(cv_image):
         return []
 
 
-def _detect_indonesian_plates_morph(cv_image):
+_plate_detector = None
+
+
+def _get_plate_detector():
+    """Lazy-loads YOLOv9 ONNX license plate detector from open-image-models."""
+    global _plate_detector
+    if _plate_detector is None:
+        try:
+            from open_image_models import create_detector
+            _plate_detector = create_detector(
+                "yolo-v9-s-608-license-plate-end2end", conf_thresh=0.18
+            )
+        except Exception as e:
+            print(f"YOLOv9 license plate detector load error: {e}")
+            _plate_detector = False
+    return _plate_detector if _plate_detector is not False else None
+
+
+def _detect_license_plates_yolo(cv_image):
     """
-    Detects rectangular vehicle license plates (both white-on-black Indonesian plates
-    and black-on-white plates) by grouping aligned alphanumeric character contours.
+    Detects vehicle license plates using YOLOv9 ONNX model on both the full image
+    and overlapping zoomed tiles so small/distant motorcycle plates are also caught.
     """
-    h, w = cv_image.shape[:2]
-    if h < 60 or w < 80:
+    detector = _get_plate_detector()
+    if detector is None:
         return []
+    try:
+        boxes = []
+        h, w = cv_image.shape[:2]
 
-    gray = cv2.cvtColor(cv_image, cv2.COLOR_BGR2GRAY)
-    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
-    boxes = []
+        # 1. Full image pass (catches medium/large plates)
+        for det in detector.predict(cv_image):
+            bb = det.bounding_box
+            x1, y1, x2, y2 = int(bb.x1), int(bb.y1), int(bb.x2), int(bb.y2)
+            if x2 > x1 and y2 > y1:
+                boxes.append((x1, y1, x2 - x1, y2 - y1))
 
-    for mode, c_val in ((cv2.THRESH_BINARY, -5), (cv2.THRESH_BINARY_INV, 5)):
-        th = cv2.adaptiveThreshold(
-            clahe, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, mode, 15, c_val
-        )
-        cnts, _ = cv2.findContours(th, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-        chars = []
-        max_ch = max(18, int(h * 0.10))
-        for cnt in cnts:
-            cx, cy, cw, ch = cv2.boundingRect(cnt)
-            if 6 <= ch <= max_ch and 2 <= cw <= ch * 1.1 and 0.15 <= cw / float(ch) <= 1.1:
-                if cv2.contourArea(cnt) >= 5:
-                    chars.append((cx, cy, cw, ch, cy + ch / 2.0))
+        # 2. Overlapping tile pass (catches small/distant motorcycle plates)
+        if w >= 500 and h >= 400:
+            tw, th = int(w * 0.55), int(h * 0.55)
+            offsets = [
+                (0, 0),
+                (w - tw, 0),
+                (0, h - th),
+                (w - tw, h - th),
+                ((w - tw) // 2, (h - th) // 2),
+            ]
+            for x0, y0 in offsets:
+                tile = cv_image[y0:y0 + th, x0:x0 + tw]
+                for det in detector.predict(tile):
+                    bb = det.bounding_box
+                    x1, y1 = int(bb.x1) + x0, int(bb.y1) + y0
+                    x2, y2 = int(bb.x2) + x0, int(bb.y2) + y0
+                    if x2 > x1 and y2 > y1:
+                        boxes.append((x1, y1, x2 - x1, y2 - y1))
 
-        chars.sort(key=lambda item: item[0])
-        used = [False] * len(chars)
-        for i in range(len(chars)):
-            if used[i]:
-                continue
-            grp = [chars[i]]
-            used[i] = True
-            for j in range(i + 1, len(chars)):
-                if used[j]:
-                    continue
-                last = grp[-1]
-                cur = chars[j]
-                mh = max(last[3], cur[3])
-                gap = cur[0] - (last[0] + last[2])
-                if (
-                    0.65 <= last[3] / float(cur[3]) <= 1.55
-                    and abs(last[4] - cur[4]) <= 0.45 * mh
-                    and 0 <= gap <= 1.8 * mh
-                ):
-                    grp.append(cur)
-                    used[j] = True
-
-            if len(grp) >= 5:
-                gx = min(g[0] for g in grp)
-                gy = min(g[1] for g in grp)
-                gx2 = max(g[0] + g[2] for g in grp)
-                gy2 = max(g[1] + g[3] for g in grp)
-                gw, gh = gx2 - gx, gy2 - gy
-                med_ch = float(np.median([g[3] for g in grp]))
-                if (
-                    gw >= 32
-                    and 2.0 <= gw / float(max(1, gh)) <= 6.5
-                    and gh <= 1.8 * med_ch
-                    and gy > int(h * 0.18)
-                    and np.std(gray[gy:gy+gh, gx:gx+gw]) >= 25.0
-                ):
-                    boxes.append((gx, gy, gw, gh))
-
-    return boxes
+        return boxes
+    except Exception:
+        return []
 
 
 def blur_faces_and_plates(cv_image):
     """
     Detects faces (YuNet CNN + Haar Cascade fallback) and vehicle license plates
-    (Haar Cascade + Indonesian morphological plate detector) and applies Gaussian blur
+    (YOLOv9 ONNX primary + Haar Cascade fallback) and applies Gaussian blur
     for privacy protection (UU PDP compliance & PRD Section 13/14).
     """
     gray = cv2.cvtColor(cv_image, cv2.COLOR_BGR2GRAY)
 
-    # 1. Face detection: YuNet ONNX primary, Haar Cascades as fallback/supplement
+    # 1. Face detection: YuNet ONNX primary, Haar Cascades as fallback
     face_boxes = _detect_faces_yunet(cv_image)
     if not face_boxes and hasattr(cv2, "CascadeClassifier"):
         for cascade_name in ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml"):
@@ -203,9 +197,9 @@ def blur_faces_and_plates(cv_image):
     for (x, y, w, h) in face_boxes:
         _apply_region_blur(cv_image, x, y, w, h, pad_ratio=0.10)
 
-    # 2. License plate detection: Haar Cascade + morphological Indonesian plate detector
-    plate_boxes = []
-    if hasattr(cv2, "CascadeClassifier"):
+    # 2. License plate detection: YOLOv9 ONNX primary, Haar Cascade fallback
+    plate_boxes = _detect_license_plates_yolo(cv_image)
+    if not plate_boxes and hasattr(cv2, "CascadeClassifier"):
         plate_cascade_path = cv2.data.haarcascades + "haarcascade_russian_plate_number.xml"
         if os.path.exists(plate_cascade_path):
             plate_cascade = cv2.CascadeClassifier(plate_cascade_path)
@@ -213,10 +207,8 @@ def blur_faces_and_plates(cv_image):
             for (x, y, w, h) in plates:
                 plate_boxes.append((int(x), int(y), int(w), int(h)))
 
-    plate_boxes.extend(_detect_indonesian_plates_morph(cv_image))
-
     for (x, y, w, h) in plate_boxes:
-        _apply_region_blur(cv_image, x, y, w, h, pad_ratio=0.08)
+        _apply_region_blur(cv_image, x, y, w, h, pad_ratio=0.10)
 
     return cv_image
 
