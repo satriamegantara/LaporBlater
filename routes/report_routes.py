@@ -7,7 +7,9 @@ from models import (
 )
 from services.spatial_service import validate_location, detect_duplicates
 from services.photo_service import process_and_save_photo, allowed_file
-from services.ai_service import predict, get_category_suggestion, suggest_severity
+from services.ai_service import (
+    predict, get_category_suggestion, suggest_severity, CLASS_TO_FACILITY_CODE
+)
 from services.auth_service import login_required, roles_required, get_current_user
 
 report_bp = Blueprint("report_bp", __name__, url_prefix="/api")
@@ -67,12 +69,19 @@ def upload_photo():
     
     # Run AI prediction
     ai_result = predict(original_path)
+
+    # Read configured AI confidence threshold
+    db = db_session()
+    ai_param = db.query(SystemParameter).filter_by(key="ai_params").first()
+    ai_threshold = float(ai_param.value.get("confidence_threshold", Config.AI_CONFIDENCE_THRESHOLD)) if ai_param and ai_param.value else Config.AI_CONFIDENCE_THRESHOLD
     
     # Check category suggestion if user pre-selected facility
     user_fac = request.form.get("facility_type")
     suggestion = None
     if user_fac:
-        suggestion = get_category_suggestion(user_fac, ai_result["predicted_class"], ai_result["confidence"])
+        suggestion = get_category_suggestion(
+            user_fac, ai_result["predicted_class"], ai_result["confidence"], threshold=ai_threshold
+        )
         
     return jsonify({
         "photo_id": processed["file_name"],
@@ -82,6 +91,7 @@ def upload_photo():
         "height": processed["height"],
         "exif": processed["exif"],
         "ai_prediction": ai_result,
+        "ai_confidence_threshold": ai_threshold,
         "category_suggestion": suggestion
     }), 201
 
@@ -247,14 +257,17 @@ def create_report():
     )
     db.add(prediction)
 
-    # Link AI category if confidence >= 0.85 (F-08)
-    ai_fac_code = ai_result["predicted_class"].replace("_RUSAK", "").replace("_TERSUMBAT", "")
-    ai_fac = db.query(FacilityType).filter_by(code=ai_fac_code).first()
-    if ai_fac:
-        report.ai_category_id = ai_fac.id
+    # Link AI category if confidence >= configured threshold (F-08)
+    ai_param = db.query(SystemParameter).filter_by(key="ai_params").first()
+    ai_threshold = float(ai_param.value.get("confidence_threshold", Config.AI_CONFIDENCE_THRESHOLD)) if ai_param and ai_param.value else Config.AI_CONFIDENCE_THRESHOLD
+    ai_fac_code = CLASS_TO_FACILITY_CODE.get(ai_result["predicted_class"])
+    if ai_fac_code and ai_result["confidence"] >= ai_threshold:
+        ai_fac = db.query(FacilityType).filter_by(code=ai_fac_code).first()
+        if ai_fac:
+            report.ai_category_id = ai_fac.id
 
     # Severity suggestion from AI (PRD 8.3 F-13)
-    suggested_sev = suggest_severity(ai_result["predicted_class"], ai_result["confidence"])
+    suggested_sev = suggest_severity(ai_result["predicted_class"], ai_result["confidence"], str(orig_path))
     report.severity = suggested_sev
 
     # 9. Record initial status history

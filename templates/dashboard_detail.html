@@ -205,7 +205,11 @@ function loadReportDetail() {
       const photo = reportData.photos && reportData.photos[0] ? reportData.photos[0] : null;
       if (photo) {
         document.getElementById("rep-photo-orig").src = photo.file_url;
-        document.getElementById("link-public-photo").href = `/uploads/photos/public/${photo.file_url.split('/').pop()}`;
+        const origFilename = photo.file_url.split('/').pop();
+        const pubFilename = origFilename.startsWith('orig_')
+          ? 'pub_' + origFilename.slice(5).replace(/\.[^.]+$/, '.jpg')
+          : origFilename;
+        document.getElementById("link-public-photo").href = `/uploads/photos/public/${pubFilename}`;
 
         if (photo.ai_predictions && photo.ai_predictions[0]) {
           const ai = photo.ai_predictions[0];

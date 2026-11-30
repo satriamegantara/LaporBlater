@@ -1,6 +1,7 @@
 import datetime
 from flask import Blueprint, jsonify, request
-from models import db_session, Report, FacilityType, ReportStatus
+from config import Config
+from models import db_session, Report, FacilityType, ReportStatus, SystemParameter
 from services.spatial_service import (
     get_boundary_geojson, get_roads_geojson, 
     compute_kde, compute_dbscan, compute_getis_ord
@@ -87,10 +88,15 @@ def get_map_reports():
 def get_heatmap():
     """
     Computes and returns Kernel Density Estimation (KDE) surface (F-18).
-    Supports bandwidth query parameter (in meters).
+    Supports bandwidth query parameter (in meters), falling back to SystemParameter.
     """
     db = db_session()
-    bandwidth = float(request.args.get("bandwidth", 100.0))
+    bw_arg = request.args.get("bandwidth")
+    if bw_arg is not None:
+        bandwidth = float(bw_arg)
+    else:
+        kde_param = db.query(SystemParameter).filter_by(key="kde_params").first()
+        bandwidth = float(kde_param.value.get("bandwidth_meters", Config.DEFAULT_KDE_BANDWIDTH_METERS)) if kde_param and kde_param.value else Config.DEFAULT_KDE_BANDWIDTH_METERS
     
     # Analyze active reports
     selesai_status = db.query(ReportStatus).filter_by(code="SELESAI").first()
@@ -105,11 +111,16 @@ def get_heatmap():
 def get_clusters():
     """
     Computes and returns DBSCAN clusters (F-19).
-    Supports eps (meters) and min_pts query parameters.
+    Supports eps (meters) and min_pts query parameters, falling back to SystemParameter.
     """
     db = db_session()
-    eps = float(request.args.get("eps", 50.0))
-    min_pts = int(request.args.get("min_pts", 3))
+    db_param = db.query(SystemParameter).filter_by(key="dbscan_params").first()
+    param_val = db_param.value if db_param and db_param.value else {}
+
+    eps_arg = request.args.get("eps")
+    min_pts_arg = request.args.get("min_pts")
+    eps = float(eps_arg) if eps_arg is not None else float(param_val.get("eps_meters", Config.DEFAULT_DBSCAN_EPS_METERS))
+    min_pts = int(min_pts_arg) if min_pts_arg is not None else int(param_val.get("min_pts", Config.DEFAULT_DBSCAN_MIN_PTS))
     
     selesai_status = db.query(ReportStatus).filter_by(code="SELESAI").first()
     selesai_id = selesai_status.id if selesai_status else -1

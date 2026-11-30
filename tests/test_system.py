@@ -276,3 +276,30 @@ def test_web_routes_pages(client):
     assert "FAQ" in p_html
 
 
+# --- Test Scenario 12: AI Prediction & Privacy Blur Detection ---
+def test_ai_prediction_and_plate_blur():
+    import numpy as np
+    import cv2
+    from services.ai_service import predict
+    from services.photo_service import blur_faces_and_plates, _detect_indonesian_plates_morph
+
+    # 1. Missing image must safely return KONDISI_NORMAL with 0.0 confidence
+    missing_res = predict("non_existent_photo_12345.jpg")
+    assert missing_res["predicted_class"] == "KONDISI_NORMAL"
+    assert missing_res["confidence"] == 0.0
+
+    # 2. Synthetic Indonesian plate (white characters on black plate) must be detected & blurred
+    canvas = np.full((300, 500, 3), 180, dtype=np.uint8)
+    cv2.rectangle(canvas, (170, 140), (320, 175), (20, 20, 20), -1)
+    cv2.putText(canvas, "B 1981 UJY", (180, 165), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (245, 245, 245), 2)
+
+    plates = _detect_indonesian_plates_morph(canvas)
+    assert len(plates) > 0
+
+    blurred = blur_faces_and_plates(canvas.copy())
+    plate_roi_orig = canvas[145:170, 180:310]
+    plate_roi_blur = blurred[145:170, 180:310]
+    assert np.mean(np.abs(plate_roi_orig.astype(float) - plate_roi_blur.astype(float))) > 10.0
+
+
+

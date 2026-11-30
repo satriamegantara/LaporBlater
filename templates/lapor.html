@@ -452,7 +452,8 @@ function uploadPhotoFile(file) {
       // Pre-select facility or prepare advice
       const mappedCode = ai.predicted_class.replace("_RUSAK", "").replace("_TERSUMBAT", "");
       if (mappedCode && ["JALAN", "PJU", "DRAINASE"].includes(mappedCode)) {
-        setupAIAdvice(mappedCode, ai.confidence, ai.class_label);
+        const thresh = data.ai_confidence_threshold || 0.85;
+        setupAIAdvice(mappedCode, ai.confidence, ai.class_label, thresh);
       }
     }
 
@@ -643,12 +644,12 @@ function selectFacility(code) {
   document.getElementById("btn-next-3").disabled = false;
 }
 
-function setupAIAdvice(suggestedCode, confidence, classLabel) {
+function setupAIAdvice(suggestedCode, confidence, classLabel, threshold = 0.85) {
   const adviceBox = document.getElementById("ai-smart-advice");
   const adviceText = document.getElementById("ai-smart-advice-text");
   const btnAccept = document.getElementById("btn-accept-ai-advice");
 
-  if (confidence >= 0.85) {
+  if (confidence >= threshold) {
     adviceBox.style.display = "flex";
     adviceText.innerText = `Foto yang Anda unggah tampak seperti kerusakan '${classLabel}' dengan keyakinan ${Math.round(confidence*100)}%. Anda dapat menerima saran ini atau memilih sendiri secara manual.`;
     btnAccept.onclick = function() {
